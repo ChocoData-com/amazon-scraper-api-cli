@@ -5,7 +5,11 @@
  * Usage:
  *   asa product B09HN3Q81F             # scrape one product
  *   asa product B09HN3Q81F --domain de # specific marketplace
+ *   asa product B09HN3Q81F --zip 10001 # delivery location (ZIP / postcode)
  *   asa search "wireless headphones"   # keyword search (--page N to paginate)
+ *   asa offers B09HN3Q81F              # all sellers' offers for an ASIN
+ *   asa bestsellers --category electronics   # Best Sellers chart page (50 ranks)
+ *   asa categories                     # Best Sellers category ids (free)
  *   asa batch items.json               # batch submit from a local file
  *
  * Auth: reads API key from:
@@ -19,7 +23,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const VERSION = '0.1.6';
+const VERSION = '0.2.0';
 
 function loadApiKey(): string | null {
   if (process.env.ASA_API_KEY) return process.env.ASA_API_KEY;
@@ -37,11 +41,21 @@ function usage(): never {
   console.log(`asa v${VERSION} - Amazon Scraper API CLI
 
 Usage:
-  asa product <ASIN> [--domain com|de|co.uk|...] [--language en_US|de_DE|...]
-  asa search <QUERY> [--domain com] [--sort best_match|price_asc|price_desc|avg_customer_review|newest] [--page N]
-  asa batch <FILE.json> [--endpoint amazon.product|amazon.search] [--webhook https://...]
+  asa product <ASIN> [--domain com|de|co.uk|...] [--language en_US|de_DE|...] [--zip CODE]
+  asa search <QUERY> [--domain com] [--sort best_match|price_asc|price_desc|avg_customer_review|newest] [--page N] [--zip CODE]
+  asa offers <ASIN> [--domain com] [--page N | --all-pages [--max-pages 1-10]] [--condition new|used] [--prime-only] [--zip CODE]
+  asa bestsellers [--domain com] [--list best_sellers|new_releases] [--category ID|SLUG|URL] [--page 1|2] [--country XX]
+  asa categories [--domain com] [--list best_sellers|new_releases] [--category ID|SLUG] [--country XX]
+  asa batch <FILE.json> [--endpoint amazon.product|amazon.search|amazon.offers|amazon.bestsellers] [--webhook https://...]
   asa batch-status <BATCH_ID>
   asa --version
+
+--zip (alias --zip-code) sets the delivery location: a US ZIP (10001), UK postcode
+("SW1A 1AA"), DE PLZ (10115) and more. Prices, Buy Box, stock and delivery dates
+are returned as a shopper there sees them. No extra credits.
+
+Cost: 5 credits per successful request (offers: per page returned; a partial
+Best Sellers page is free). categories is free. Failed requests cost 0.
 
 Output is JSON on stdout; errors go to stderr with exit code 1.
 
@@ -67,12 +81,26 @@ if (!apiKey) {
   process.exit(1);
 }
 
-const client = new AmazonScraperAPI(apiKey);
+// ASA_BASE_URL overrides the API host (for testing against a local server).
+const client = new AmazonScraperAPI(apiKey, process.env.ASA_BASE_URL ? { baseUrl: process.env.ASA_BASE_URL } : {});
 
 function arg(flag: string, fallback?: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx === -1) return fallback;
   return args[idx + 1];
+}
+
+function flag(name: string): boolean {
+  return args.includes(name);
+}
+
+function num(name: string): number | undefined {
+  const v = arg(name);
+  return v === undefined ? undefined : Number(v);
+}
+
+function zip(): string | undefined {
+  return arg('--zip') ?? arg('--zip-code');
 }
 
 async function main() {
@@ -86,6 +114,7 @@ async function main() {
           query: q,
           domain: (arg('--domain') ?? 'com') as any,
           language: arg('--language'),
+          zip_code: zip(),
         });
         console.log(JSON.stringify(r, null, 2));
         break;
@@ -97,7 +126,45 @@ async function main() {
           query: q,
           domain: (arg('--domain') ?? 'com') as any,
           sort_by: arg('--sort') as any,
-          start_page: arg('--page') ? Number(arg('--page')) : undefined,
+          start_page: num('--page'),
+          zip_code: zip(),
+        });
+        console.log(JSON.stringify(r, null, 2));
+        break;
+      }
+      case 'offers': {
+        const q = args[1];
+        if (!q) { console.error('error: ASIN required'); process.exit(1); }
+        const r = await client.offers({
+          query: q,
+          domain: (arg('--domain') ?? 'com') as any,
+          page: num('--page'),
+          all_pages: flag('--all-pages') ? true : undefined,
+          max_pages: num('--max-pages'),
+          condition: arg('--condition') as any,
+          prime_only: flag('--prime-only') ? true : undefined,
+          zip_code: zip(),
+        });
+        console.log(JSON.stringify(r, null, 2));
+        break;
+      }
+      case 'bestsellers': {
+        const r = await client.bestsellers({
+          domain: (arg('--domain') ?? 'com') as any,
+          list: arg('--list') as any,
+          category: arg('--category'),
+          page: num('--page') as any,
+          country: arg('--country'),
+        });
+        console.log(JSON.stringify(r, null, 2));
+        break;
+      }
+      case 'categories': {
+        const r = await client.bestsellerCategories({
+          domain: (arg('--domain') ?? 'com') as any,
+          list: arg('--list') as any,
+          category: arg('--category'),
+          country: arg('--country'),
         });
         console.log(JSON.stringify(r, null, 2));
         break;
